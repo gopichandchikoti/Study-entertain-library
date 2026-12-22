@@ -11,6 +11,7 @@ import {
   mediaMimeTypeForExtension,
   mediaQualityForPath,
 } from '../helpers/extensions.js'
+import { readFolder, statOrSkip } from '../helpers/files.js'
 import { toPosix } from '../helpers/paths.js'
 import { parseLyrics } from '../helpers/text.js'
 import type { PersonalCatalog, PersonalCatalogEntry } from '../personal-db.js'
@@ -61,19 +62,8 @@ export class MediaFileService {
     )
   }
 
-  private async readEntries(directory: string, relativeDirectory: string): Promise<Dirent[]> {
-    try {
-      return await fs.readdir(directory, { withFileTypes: true })
-    } catch (error) {
-      // A protected subfolder (for example on a whole drive) is skipped; a missing or unreadable configured root still fails loudly.
-      const code = (error as NodeJS.ErrnoException).code
-      if (relativeDirectory && (code === 'EACCES' || code === 'EPERM')) return []
-      throw error
-    }
-  }
-
   private async collect(directory: string, relativeDirectory = ''): Promise<MediaFile[]> {
-    const entries = await this.readEntries(directory, relativeDirectory)
+    const entries = await readFolder(directory, relativeDirectory === '')
     const files: MediaFile[] = []
     for (const entry of entries.sort((left, right) => nameCollator.compare(left.name, right.name))) {
       if (entry.name.startsWith('.')) continue
@@ -82,14 +72,21 @@ export class MediaFileService {
       if (entry.isDirectory()) {
         if (!this.ignored.has(entry.name)) files.push(...(await this.collect(absolutePath, relativePath)))
       } else if (entry.isFile() && isMediaFile(entry.name)) {
-        files.push(await this.describe(entry.name, absolutePath, relativePath, entries))
+        const file = await this.describe(entry.name, absolutePath, relativePath, entries)
+        if (file) files.push(file)
       }
     }
     return relativeDirectory ? files : this.attachQualities(files)
   }
 
-  private async describe(name: string, absolutePath: string, relativePath: string, siblings: Dirent[]): Promise<MediaFile> {
-    const stats = await fs.stat(absolutePath)
+  private async describe(
+    name: string,
+    absolutePath: string,
+    relativePath: string,
+    siblings: Dirent[],
+  ): Promise<MediaFile | null> {
+    const stats = await statOrSkip(absolutePath)
+    if (!stats) return null
     const extension = path.extname(name).toLowerCase()
     const baseName = name.slice(0, -extension.length)
     const kind = mediaKindForExtension(extension)

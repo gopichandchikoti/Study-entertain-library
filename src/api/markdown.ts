@@ -15,8 +15,11 @@ export const fetchMarkdownDocument = (id: string, signal?: AbortSignal): Promise
 export const createMarkdownDocument = (name: string, content: string): Promise<DocumentResponse> =>
   requestJson<DocumentResponse>(apiEndpoint('/api/markdown'), { method: 'POST', ...jsonBody({ name, content }) })
 
-export const updateMarkdownDocument = (id: string, changes: { name?: string; content?: string }): Promise<DocumentResponse> =>
-  requestJson<DocumentResponse>(documentUrl(id), { method: 'PUT', ...jsonBody(changes) })
+/** `baseUpdatedAt` is the version the changes started from; the server refuses to write over a newer one (MARKDOWN_CHANGED). */
+export const updateMarkdownDocument = (
+  id: string,
+  changes: { name?: string; content?: string; baseUpdatedAt?: string },
+): Promise<DocumentResponse> => requestJson<DocumentResponse>(documentUrl(id), { method: 'PUT', ...jsonBody(changes) })
 
 export const deleteMarkdownDocument = (id: string): Promise<{ ok: true }> =>
   requestJson<{ ok: true }>(documentUrl(id), { method: 'DELETE' })

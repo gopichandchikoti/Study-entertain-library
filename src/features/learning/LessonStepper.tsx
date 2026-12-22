@@ -35,7 +35,7 @@ export function LessonStepper({
           onClick={() => onStage(s.id)}
         >
           <s.icon size={17} />
-          <span>{s.label}</span>
+          <span>{s.label}</span>{' '}
           <small>
             {i + 1}
             {copy.lessonStepper.text3}

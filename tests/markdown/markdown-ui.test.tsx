@@ -312,6 +312,8 @@ function fakeServer(initial: Doc[] = []) {
           { code: 'MARKDOWN_NAME_TAKEN', message: 'You already have a file with that name. Choose a different name.' },
           409,
         )
+      if (body.baseUpdatedAt !== undefined && body.baseUpdatedAt !== doc.updatedAt)
+        return json({ code: 'MARKDOWN_CHANGED', message: 'This file was changed somewhere else after you opened it.' }, 409)
       Object.assign(doc, { name: body.name ?? doc.name, content: body.content ?? doc.content, updatedAt: stamp() })
       return json({ document: doc })
     }
@@ -333,9 +335,9 @@ const doc = (id: string, name: string, content: string, updated: number): Doc =>
 })
 const nameInput = (ui: ReturnType<typeof render>) => ui.getByRole('textbox', { name: 'File name' }) as HTMLInputElement
 
-async function mountWorkspace(server: ReturnType<typeof fakeServer>, onUnauthorized = () => {}) {
+async function mountWorkspace(server: ReturnType<typeof fakeServer>, onUnauthorized = () => {}, userId = 'reader-1') {
   globalThis.fetch = server.fetcher as typeof fetch
-  const ui = render(<MarkdownWorkspace theme="dark" onToggleTheme={() => {}} onUnauthorized={onUnauthorized} />)
+  const ui = render(<MarkdownWorkspace userId={userId} theme="dark" onToggleTheme={() => {}} onUnauthorized={onUnauthorized} />)
   await waitFor(() => assert.ok(ui.queryByLabelText('Markdown source')))
   return ui
 }
@@ -385,6 +387,7 @@ test('signing in again shows saved files; the latest opens, others open on click
     assert.deepEqual(server.calls.find((call) => call.method === 'PUT')?.body, {
       name: 'Renamed notes',
       content: 'old text, edited',
+      baseUpdatedAt: new Date(1_700_000_010_000).toISOString(),
     })
     assert.equal(server.docs.get('a')?.name, 'Renamed notes')
     assert.ok(files.getByText('Renamed notes'))
@@ -438,6 +441,7 @@ test('an expired session sends the user back to sign-in', async () => {
     new Response(JSON.stringify({ code: 'AUTH_REQUIRED', message: 'Sign in to access your study library.' }), { status: 401 })
   const ui = render(
     <MarkdownWorkspace
+      userId="reader-1"
       theme="dark"
       onToggleTheme={() => {}}
       onUnauthorized={() => {
@@ -452,6 +456,87 @@ test('an expired session sends the user back to sign-in', async () => {
     globalThis.fetch = old
   }
   void ui
+})
+
+test('unsaved text survives a visit to another area, and only its own account gets it back', async () => {
+  const old = globalThis.fetch
+  const server = fakeServer([doc('a', 'Plan', 'saved text', 10)])
+  try {
+    let ui = await mountWorkspace(server)
+    fireEvent.change(editorOf(ui), { target: { value: 'an hour of writing' } })
+    cleanup() // what choosing Study, Watch or Music does
+
+    ui = await mountWorkspace(server, () => {}, 'reader-2')
+    assert.equal(editorOf(ui).value, 'saved text', "another account never sees someone else's draft")
+    cleanup()
+
+    ui = await mountWorkspace(server)
+    assert.equal(editorOf(ui).value, 'an hour of writing')
+    assert.ok(ui.getByText('Unsaved changes'))
+    fireEvent.click(ui.getByRole('button', { name: 'Save' }))
+    await waitFor(() => assert.equal(server.docs.get('a')?.content, 'an hour of writing'))
+    cleanup()
+
+    ui = await mountWorkspace(server)
+    assert.ok(ui.getByText('All changes saved'), 'once saved, there is no draft left to bring back')
+  } finally {
+    reset()
+    globalThis.fetch = old
+  }
+})
+
+test('when the session runs out during a save, the text is still there after signing in again', async () => {
+  const old = globalThis.fetch
+  const server = fakeServer()
+  try {
+    let expired = 0
+    let ui = await mountWorkspace(
+      server,
+      () => {
+        expired += 1
+      },
+      'reader-3',
+    )
+    fireEvent.change(editorOf(ui), { target: { value: '# Written before the session ended' } })
+    globalThis.fetch = async () => new Response(JSON.stringify({ code: 'AUTH_REQUIRED', message: 'Sign in.' }), { status: 401 })
+    fireEvent.click(ui.getByRole('button', { name: 'Save' }))
+    await waitFor(() => assert.equal(expired, 1))
+    cleanup() // the app now shows the sign-in screen
+
+    ui = await mountWorkspace(server, () => {}, 'reader-3')
+    assert.equal(editorOf(ui).value, '# Written before the session ended')
+  } finally {
+    reset()
+    globalThis.fetch = old
+  }
+})
+
+test('a file changed or deleted somewhere else is never overwritten, and what was typed here can still be saved', async () => {
+  const old = globalThis.fetch
+  const server = fakeServer([doc('a', 'Plan', 'first', 10)])
+  const ui = await mountWorkspace(server)
+  try {
+    fireEvent.change(editorOf(ui), { target: { value: 'typed here' } })
+    Object.assign(server.docs.get('a')!, { content: 'typed on the phone', updatedAt: new Date().toISOString() })
+    fireEvent.click(ui.getByRole('button', { name: 'Save' }))
+    await waitFor(() => assert.match(ui.getByRole('alert').textContent ?? '', /changed somewhere else/))
+    assert.equal(server.docs.get('a')?.content, 'typed on the phone')
+    assert.equal(editorOf(ui).value, 'typed here')
+    assert.equal(nameInput(ui).value, 'Plan (2)')
+    fireEvent.click(ui.getByRole('button', { name: 'Save' }))
+    await waitFor(() => assert.equal(server.docs.size, 2))
+    await waitFor(() => assert.ok(ui.getByText('All changes saved')))
+
+    fireEvent.change(editorOf(ui), { target: { value: 'typed after the delete' } })
+    server.docs.delete([...server.docs.keys()].find((id) => id !== 'a')!)
+    fireEvent.click(ui.getByRole('button', { name: 'Save' }))
+    await waitFor(() => assert.match(ui.getByRole('alert').textContent ?? '', /deleted somewhere else/))
+    fireEvent.click(ui.getByRole('button', { name: 'Save' }))
+    await waitFor(() => assert.ok([...server.docs.values()].some((item) => item.content === 'typed after the delete')))
+  } finally {
+    reset()
+    globalThis.fetch = old
+  }
 })
 
 test('on a large document the preview waits for a pause in typing, but a paste shows straight away', async () => {

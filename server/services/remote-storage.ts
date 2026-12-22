@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { Readable } from 'node:stream'
+import { pipeline, Readable } from 'node:stream'
 import type { Request, Response } from 'express'
 import type { RemoteObject, RemoteObjectEntry } from '../@types/library.js'
 import type { RemoteStorageConfig } from '../config/index.js'
@@ -120,7 +120,9 @@ export class RemoteStorage {
       if (value) response.setHeader(name, value)
     }
     if (remote.body) {
-      Readable.fromWeb(remote.body as unknown as Parameters<typeof Readable.fromWeb>[0]).pipe(response)
+      // pipeline() ends the reply when storage fails half way and stops reading from storage when the reader leaves. With a
+      // bare .pipe() the first is an unhandled error that takes the whole server down.
+      pipeline(Readable.fromWeb(remote.body as unknown as Parameters<typeof Readable.fromWeb>[0]), response, () => undefined)
     } else {
       response.end()
     }

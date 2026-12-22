@@ -181,6 +181,8 @@ Advantages: HTTPS and public access are straightforward, no home-network mainten
 
 Use the root `render.yaml` for the web service and `api/render.yaml` for the API service. Run `supabase/schema.sql`, seed Storage, run `api` catalog sync, and set `API_ORIGIN` on the Webpack build.
 
+The root `render.yaml` uses owner mode (one shared password, no personal accounts) because a free Render service loses its disk. Render asks for `LIBRARY_ACCESS_PASSWORD`, `AUTH_PUBLIC_ORIGIN` (the exact `https://` address people open) and the Supabase values, and generates both session secrets. `tests/server/render-config.test.ts` starts the server with that file's settings. It has not been deployed to Render since this was corrected on 2026-12-22, so check the first page and sign-in after the first deploy.
+
 ### Option A1: Vercel shell plus external API
 
 Vercel can host the Webpack-built React shell, but the API must be deployed as

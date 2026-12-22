@@ -88,12 +88,13 @@ Guests have the same layout minus the file list, file name and Save button.
 - Opening Markdown loads your files and opens the most recently changed one. A new account starts with an empty document named **Untitled 1**.
 - **New file** names the document **Untitled 1**, **Untitled 2**, and so on, using the smallest number not already taken.
 - **Rename** by editing the file name at the top, then **Save** (or press Enter in the name box). Names are unique per account, ignoring upper and lower case. A clash shows a message instead of overwriting.
-- **Save** with the button or `Ctrl+S` (`Cmd+S` on macOS). The status shows "Unsaved changes", "All changes saved" or "Not saved yet". Leaving the page, switching file or starting a new file with unsaved changes asks for confirmation.
+- **Save** with the button or `Ctrl+S` (`Cmd+S` on macOS). The status shows "Unsaved changes", "All changes saved" or "Not saved yet". Closing the page, switching file or starting a new file with unsaved changes asks for confirmation. Opening Study, Watch or Music, or a session that runs out, keeps the unsaved text for the same account until the tab is closed.
+- **Edited in two places.** If the file was changed in another tab or device after you opened it, saving does not overwrite it. Your text stays in the editor under a new name such as **Untitled 1 (2)**; save again to keep both. If the file was deleted elsewhere, saving again stores it as a new file.
 - **Delete** a file with the bin icon beside it; it asks first.
 - Files are stored on the server against your account, so they appear on any device after you sign in.
 - Limits per account: 200 files, 100 characters per name, 300,000 characters per file.
 - Preview safety: raw HTML is sanitised (no scripts or event handlers), and external links open in a new tab with `noopener`. Images must come from the same site or `data:` URLs, because the Content-Security-Policy blocks other image hosts.
-- Not supported: Mermaid diagrams in this editor (the Study area does render them), real-time collaboration, and conflict detection when the same file is edited in two tabs (the last save wins).
+- Not supported: Mermaid diagrams in this editor (the Study area does render them) and real-time collaboration.
 
 ## 4. Architecture
 
@@ -235,6 +236,8 @@ pnpm serve         # run the production server (set the variables in section 7 f
 | `pnpm test:markdown` | Saved-files API (accounts, isolation, limits, CSRF) and the editor UI (rendering, divider, scroll sync, theme, guest flow, saved-files workflow). |
 | `pnpm test:auth` | Account, session, OAuth and profile logic. |
 | `pnpm test:learning` | Lesson parsing, quiz scoring, diagrams, runner policy. |
+| `pnpm test` | Every group except `test:build` and the live smoke test. CI runs it on each pull request and push to `main`. |
+| `pnpm test:study` | Links inside notes, and bookmarks across tabs. |
 | `pnpm test:build` | Production bundle config, size budget, and no development JSX. |
 
 ## 10. Putting it on the internet

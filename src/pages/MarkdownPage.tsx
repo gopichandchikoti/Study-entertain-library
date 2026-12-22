@@ -9,7 +9,7 @@ import { MusicDock } from '../features/music/MusicDock'
 
 type MarkdownPageProps = {
   /** Saved files need an account; without one the editor keeps its text in memory only. */
-  hasAccount: boolean
+  userId: string | null
   theme: Theme
   accountControl: ReactNode
   onToggleTheme: () => void
@@ -28,11 +28,19 @@ export function MarkdownPage(props: MarkdownPageProps) {
           {props.accountControl}
         </div>
       </header>
-      {props.hasAccount ? (
-        <MarkdownWorkspace theme={props.theme} onToggleTheme={props.onToggleTheme} onUnauthorized={props.onUnauthorized} />
-      ) : (
-        <LocalMarkdown theme={props.theme} onToggleTheme={props.onToggleTheme} />
-      )}
+      <main className="md-main" id="main">
+        {props.userId ? (
+          <MarkdownWorkspace
+            key={props.userId}
+            userId={props.userId}
+            theme={props.theme}
+            onToggleTheme={props.onToggleTheme}
+            onUnauthorized={props.onUnauthorized}
+          />
+        ) : (
+          <LocalMarkdown theme={props.theme} onToggleTheme={props.onToggleTheme} />
+        )}
+      </main>
       <MusicDock onOpen={() => props.onMode('music')} />
     </div>
   )

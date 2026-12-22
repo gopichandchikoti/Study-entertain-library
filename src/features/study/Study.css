@@ -27,7 +27,7 @@
 .stage-intro h2 { max-width: 720px; margin: 8px 0 7px; font: 700 clamp(28px, 4vw, 48px)/0.98 'Fraunces Variable', Georgia, serif; letter-spacing: -0.045em; }
 .stage-subtitle { margin: 0; color: var(--muted); font-size: 13px; }
 .refresh-button, .upload-button, .text-button, .complete-button, .state-panel button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; border: 1px solid var(--line-strong); border-radius: 9px; padding: 0 13px; color: var(--ink); background: var(--paper-raised); font-size: 12px; transition: transform 180ms ease, border-color 180ms ease, background 180ms ease; white-space: nowrap; text-decoration: none; }
-.upload-button { color: #fff9ee; border-color: var(--teal); background: var(--teal); }
+.upload-button { color: var(--paper-raised); border-color: var(--teal); background: var(--teal); }
 .refresh-button:hover, .upload-button:hover, .text-button:hover, .complete-button:hover, .state-panel button:hover { border-color: var(--accent); background: var(--accent-soft); transform: none; }
 .upload-button:hover { color: var(--ink); }
 .upload-button:disabled, .text-button:disabled { cursor: wait; opacity: 0.6; }
@@ -47,7 +47,7 @@
 .note-deck, .insight-deck { border: 1px solid var(--line); border-radius: var(--surface-radius); background: color-mix(in srgb, var(--paper-raised) 80%, transparent); box-shadow: var(--shadow-small); }
 .note-deck { overflow: hidden; animation: rise-in 740ms 150ms both cubic-bezier(.2,.8,.2,1); }
 .deck-header { justify-content: space-between; padding: 18px 18px 15px; border-bottom: 1px solid var(--line); }
-.deck-header h3, .insight-heading h3 { margin: 5px 0 0; font: 700 22px/1 'Fraunces Variable', Georgia, serif; letter-spacing: -0.03em; }
+.deck-header h3, .insight-heading h2 { margin: 5px 0 0; font: 700 22px/1 'Fraunces Variable', Georgia, serif; letter-spacing: -0.03em; }
 .result-count { color: var(--muted); font: 10px 'DM Mono', monospace; }
 .file-list { padding: 7px; }
 .file-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-height: 63px; border-radius: 11px; animation: row-reveal 520ms calc(var(--row-index) * 35ms) both cubic-bezier(.2,.8,.2,1); transition: background 180ms ease, transform 180ms ease, box-shadow 180ms ease; }

@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fileIdFor, mergeScan, sanitizeCatalog, titleIdFor, CatalogError } from '../../server/watch/catalog.js'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {
+  CatalogStore,
+  fileIdFor,
+  mergeScan,
+  sanitizeCatalog,
+  titleIdFor,
+  walkMedia,
+  CatalogError,
+} from '../../server/watch/catalog.js'
 
 const file = (path: string, extra: Record<string, unknown> = {}) => ({
   id: fileIdFor(path),
@@ -55,4 +66,39 @@ test('a file that has not changed keeps what was measured, and one that vanished
   assert.equal(catalog.titles[0].files[0].contentRect, null)
   assert.equal(catalog.titles[0].files[1].missing, true)
   assert.equal(summary.removed, 1)
+})
+
+test('one failed save (a full disk, a locked file) does not stop later saves', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'study-catalog-'))
+  try {
+    const store = new CatalogStore(directory)
+    const locked = t.mock.method(fs, 'rename', () => Promise.reject(Object.assign(new Error('EPERM: locked'), { code: 'EPERM' })))
+    await assert.rejects(store.save(), /EPERM/, 'the failure itself is reported')
+    locked.mock.restore()
+    await store.save()
+    assert.equal(JSON.parse(await fs.readFile(store.file, 'utf8')).version, 1)
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('a folder deleted while the media folder is being read is skipped, and a missing media folder is still an error', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'study-media-'))
+  try {
+    await fs.mkdir(path.join(root, 'Leaving'))
+    await fs.writeFile(path.join(root, 'Film (2020).mp4'), 'x')
+    const readdir = fs.readdir.bind(fs)
+    t.mock.method(fs, 'readdir', ((directory: string, options: object) =>
+      String(directory).endsWith('Leaving')
+        ? Promise.reject(Object.assign(new Error('ENOENT: gone'), { code: 'ENOENT' }))
+        : readdir(directory, options as never)) as never)
+    const scan = await walkMedia(root, new Set())
+    assert.deepEqual(
+      scan.entries.map((entry) => entry.path),
+      ['Film (2020).mp4'],
+    )
+    await assert.rejects(walkMedia(path.join(root, 'nowhere'), new Set()), /ENOENT/)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })

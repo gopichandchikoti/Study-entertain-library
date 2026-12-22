@@ -73,6 +73,8 @@ const cleanContent = (value: unknown): string => {
 }
 
 const isUniqueViolation = (error: unknown): boolean => error instanceof Error && /UNIQUE constraint failed/i.test(error.message)
+const changedElsewhere = (): MarkdownError =>
+  new MarkdownError(409, 'MARKDOWN_CHANGED', 'This file was changed somewhere else after you opened it.')
 const nameTaken = (): MarkdownError =>
   new MarkdownError(409, 'MARKDOWN_NAME_TAKEN', 'You already have a file with that name. Choose a different name.')
 
@@ -206,6 +208,8 @@ export function createMarkdownRouter(repository: AuthRepository, now: () => numb
       if (body.name === undefined && body.content === undefined)
         throw new MarkdownError(400, 'MARKDOWN_INVALID', 'Send a name or content to save.')
       const current = find(userId, id)
+      // The editor says which version it started from, so a second tab or device cannot silently replace newer text.
+      if (body.baseUpdatedAt !== undefined && body.baseUpdatedAt !== current.updated_at) throw changedElsewhere()
       const name = body.name === undefined ? current.name : cleanName(body.name)
       const content = body.content === undefined ? current.content : cleanContent(body.content)
       ensureNameFree(userId, name, id)
