@@ -1,7 +1,7 @@
 /* Markdown editor + preview. Colours come from the app-wide tokens in App.css (light and dark). */
 
 .app-shell.md-page { height: 100svh; display: flex; flex-direction: column; overflow: hidden; }
-.md-page > .md-workspace { flex: 1; min-height: 0; }
+.md-main { flex: 1; min-height: 0; display: grid; }
 
 .md-loading { display: flex; align-items: center; justify-content: center; gap: 10px; flex: 1; min-height: 50svh; color: var(--muted); font-size: 14px; }
 

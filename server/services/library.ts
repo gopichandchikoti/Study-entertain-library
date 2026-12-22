@@ -9,6 +9,7 @@ import {
   mimeTypeForExtension,
   previewKindForExtension,
 } from '../helpers/extensions.js'
+import { readFolder, statOrSkip } from '../helpers/files.js'
 import { toPosix } from '../helpers/paths.js'
 import { stripExtension, titleFromFileName, titleFromMarkdown } from '../helpers/text.js'
 import type { PersonalCatalog, PersonalCatalogEntry } from '../personal-db.js'
@@ -202,7 +203,7 @@ export class LibraryService {
   }
 
   private async collectFiles(directory: string, relativeDirectory = ''): Promise<LibraryFile[]> {
-    const entries = await fs.readdir(directory, { withFileTypes: true })
+    const entries = await readFolder(directory, relativeDirectory === '')
     const files: LibraryFile[] = []
     for (const entry of entries.sort((left, right) => nameCollator.compare(left.name, right.name))) {
       if (entry.name.startsWith('.')) continue
@@ -212,17 +213,21 @@ export class LibraryService {
         if (!this.ignoredDirectories.has(entry.name)) files.push(...(await this.collectFiles(absolutePath, relativePath)))
         continue
       }
-      if (entry.isFile() && isSupportedFile(entry.name)) files.push(await this.describeLocalFile(absolutePath, relativePath))
+      if (!entry.isFile() || !isSupportedFile(entry.name)) continue
+      const file = await this.describeLocalFile(absolutePath, relativePath)
+      if (file) files.push(file)
     }
     return files
   }
 
-  private async describeLocalFile(absolutePath: string, relativePath: string): Promise<LibraryFile> {
+  private async describeLocalFile(absolutePath: string, relativePath: string): Promise<LibraryFile | null> {
     const parts = splitPath(relativePath)
-    const stats = await fs.stat(absolutePath)
+    const stats = await statOrSkip(absolutePath)
+    if (!stats) return null
     const isMarkdown = previewKindForExtension(parts.extension) === 'markdown'
+    // A note another program holds open still belongs in the list; without its text it is titled from its file name.
     const title = isMarkdown
-      ? titleFromMarkdown(await fs.readFile(absolutePath, 'utf8'), parts.name)
+      ? titleFromMarkdown(await fs.readFile(absolutePath, 'utf8').catch(() => ''), parts.name)
       : stripExtension(parts.name, parts.extension)
     return toLibraryFile(parts, {
       title,

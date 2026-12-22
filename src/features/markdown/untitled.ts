@@ -10,3 +10,13 @@ export const nextUntitledName = (names: string[]): string => {
   }
   return candidate
 }
+
+/** "Plan" becomes "Plan (2)", or the next number that is free, cut short if needed so the result still fits. */
+export const nextCopyName = (name: string, names: string[], maxLength: number): string => {
+  const used = new Set(names.map((existing) => existing.trim().toLocaleLowerCase(copy.locale)))
+  for (let number = 2; ; number += 1) {
+    const ending = ` (${number})`
+    const candidate = `${name.trim().slice(0, maxLength - ending.length)}${ending}`
+    if (!used.has(candidate.toLocaleLowerCase(copy.locale))) return candidate
+  }
+}

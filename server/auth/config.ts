@@ -22,8 +22,10 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
   const production = env.NODE_ENV === 'production',
     mode = env.AUTH_MODE ?? 'accounts'
   if (mode !== 'accounts' && mode !== 'owner') throw new Error('AUTH_MODE must be accounts or owner.')
-  const origin = new URL(env.AUTH_PUBLIC_ORIGIN ?? (production ? '' : 'http://localhost:4444'))
+  const address = env.AUTH_PUBLIC_ORIGIN ?? (production ? '' : 'http://localhost:4444')
+  const origin = URL.canParse(address) ? new URL(address) : null
   if (
+    !origin ||
     origin.pathname !== '/' ||
     origin.search ||
     origin.hash ||
@@ -34,7 +36,9 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
       origin.protocol !== 'https:' &&
       !(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname)))
   )
-    throw new Error('AUTH_PUBLIC_ORIGIN must be an HTTPS origin, or loopback HTTP for development.')
+    throw new Error(
+      'AUTH_PUBLIC_ORIGIN must be an HTTPS origin such as https://library.example.com, or loopback HTTP for development.',
+    )
   if (production && (!env.AUTH_SESSION_SECRET || Buffer.byteLength(env.AUTH_SESSION_SECRET) < 32))
     throw new Error('A server-only AUTH_SESSION_SECRET of at least 32 bytes is required.')
   if (env.AUTH_IDENTITY_STORE && env.AUTH_IDENTITY_STORE !== 'sqlite')

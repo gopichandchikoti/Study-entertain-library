@@ -17,7 +17,9 @@ export const resolveRelativePath = (fromPath: string, target: string): string | 
   if (!target || target.startsWith('#') || target.startsWith('mailto:') || /^https?:\/\//i.test(target)) return null
   try {
     const cleanTarget = target.split('#')[0]
-    const resolved = new URL(cleanTarget, `https://study-library.local/${fromPath}`).pathname
+    // Folder names are plain text here, so "C# basics" or "100% Java" must be escaped before they can act as an address.
+    const base = fromPath.split('/').map(encodeURIComponent).join('/')
+    const resolved = new URL(cleanTarget, `https://study-library.local/${base}`).pathname
     return decodeURIComponent(resolved).replace(/^\/+/, '')
   } catch {
     return null

@@ -355,7 +355,7 @@ export function StudyPage(props: StudyPageProps) {
                   <div className="insight-heading">
                     <div>
                       <span className="section-kicker">{copy.app.sessionSignals}</span>
-                      <h3>{copy.app.keepTheThread}</h3>
+                      <h2>{copy.app.keepTheThread}</h2>
                     </div>
                     <Clock3 size={18} />
                   </div>

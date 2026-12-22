@@ -1,10 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
-import type { AppMode, AuthSessionResponse, ReadingScale, Theme } from './@types'
-import { authRequest, fetchSession, logout } from './api'
+import type { AppMode, AuthSessionResponse } from './@types'
+import { fetchSession, logout } from './api'
 import { LogOut } from './components/icons'
 import { content as copy } from './content.js'
 import { AuthGate } from './features/auth/AuthGate'
 import { ProfileMenu } from './features/auth/ProfileMenu'
+import { usePreferences } from './features/auth/usePreferences'
 import { GuestView } from './features/guest/GuestView'
 import { setLearningProgressScope } from './features/learning/learningProgress'
 import { useMusic } from './features/music/musicContext'
@@ -36,7 +37,6 @@ const WatchView = lazy(() => import('./features/watch/WatchView').then((module) 
 const MusicView = lazy(() => import('./features/music/MusicView').then((module) => ({ default: module.MusicView })))
 
 const MODE_KEY = 'study-library:mode'
-const THEME_KEY = 'study-library:theme'
 const EMAIL_LINK_HASH = /^#(?:verify-email|reset-password|auth-error)=/
 
 const lastMode = (): AppMode => {
@@ -59,19 +59,14 @@ function App() {
   const [authError, setAuthError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [guest, setGuest] = useState(false)
-  const [theme, setTheme] = useState<Theme>(() => (readStorage(THEME_KEY) as Theme | null) ?? 'dark')
-  const [readingScale, setReadingScale] = useState<ReadingScale>('standard')
+  const userId = authSession?.user?.id ?? null
+  const { theme, readingScale, toggleTheme, toggleReadingScale, showSaved } = usePreferences(userId)
   const { setAccount: setMusicAccount } = useMusic()
 
   // Music belongs to one account: signing out, or into another account, stops it and forgets its library.
   useEffect(() => {
     setMusicAccount(authSession?.authenticated ? (authSession.user?.id ?? 'owner') : null)
   }, [authSession, setMusicAccount])
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    writeStorage(THEME_KEY, theme)
-  }, [theme])
 
   // `/` is not a page: send people to the area they used last. The query and hash survive (email links use them).
   useEffect(() => {
@@ -84,14 +79,6 @@ function App() {
     setLearningProgressScope(session.user?.id ?? null)
     setAuthSession(session)
     if (!session.authenticated) forgetLibrary()
-    if (!session.user) return
-    // The account's saved preferences replace the browser's once they arrive.
-    authRequest<{ theme: Theme; reading_scale: ReadingScale }>('/settings')
-      .then((settings) => {
-        setTheme(settings.theme)
-        setReadingScale(settings.reading_scale)
-      })
-      .catch(() => undefined)
   }, [])
 
   const endSession = useCallback((): void => adoptSession({ authenticated: false, required: true }), [adoptSession])
@@ -115,7 +102,6 @@ function App() {
   }
 
   const goTo = useCallback((mode: AppMode): void => navigate(modePath(mode)), [])
-  const toggleTheme = (): void => setTheme(theme === 'dark' ? 'light' : 'dark')
 
   if (route === 'privacy' || route === 'terms') return <LegalPage document={route} />
   if (route === 'not-found') return <NotFoundPage />
@@ -156,10 +142,7 @@ function App() {
       onLogout={handleLogout}
       theme={theme}
       readingScale={readingScale}
-      onPreferences={(nextTheme, scale) => {
-        setTheme(nextTheme)
-        setReadingScale(scale)
-      }}
+      onPreferences={showSaved}
     />
   ) : (
     authSession.required && (
@@ -169,7 +152,6 @@ function App() {
     )
   )
   const notice = verificationNotice(authSession)
-  const userId = authSession.user?.id ?? null
   const banners = (
     <>
       {authError && (
@@ -190,7 +172,7 @@ function App() {
       <>
         {banners}
         <MarkdownPage
-          hasAccount={Boolean(authSession.user)}
+          userId={userId}
           theme={theme}
           accountControl={accountControl}
           onToggleTheme={toggleTheme}
@@ -259,7 +241,7 @@ function App() {
           readingScale={readingScale}
           accountControl={accountControl}
           onToggleTheme={toggleTheme}
-          onToggleReadingScale={() => setReadingScale(readingScale === 'standard' ? 'large' : 'standard')}
+          onToggleReadingScale={toggleReadingScale}
           onMode={goTo}
           onUnauthorized={endSession}
           onProblem={setAuthError}

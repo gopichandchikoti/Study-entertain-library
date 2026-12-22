@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { isSkippable } from '../helpers/files.js'
 import { parseAlbumFolder, parseTrackName, parseVideoName, titleKey } from './filename.js'
 import type { Catalog, CatalogFile, CatalogTitle, ContentRect } from './types.js'
 
@@ -41,8 +42,9 @@ export async function walkMedia(root: string, ignored: ReadonlySet<string>): Pro
       children = await fs.readdir(directory, { withFileTypes: true })
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
-      if (relativeDirectory && (code === 'EACCES' || code === 'EPERM')) {
-        skipped.push({ path: relativeDirectory, reason: 'folder is not readable' })
+      if (relativeDirectory && isSkippable(error)) {
+        const reason = code === 'ENOENT' ? 'folder was removed during the scan' : 'folder is not readable'
+        skipped.push({ path: relativeDirectory, reason })
         return
       }
       throw error
@@ -361,7 +363,9 @@ export class CatalogStore {
   }
 
   save(): Promise<void> {
-    this.saving = this.saving.then(async () => {
+    // Saves run one after another. A failed one is reported to its own caller and must not fail every save after it.
+    const previous = this.saving.catch(() => undefined)
+    this.saving = previous.then(async () => {
       await fs.mkdir(this.directory, { recursive: true })
       const temporary = `${this.file}.tmp`
       await fs.writeFile(temporary, JSON.stringify(this.catalogValue, null, 2), 'utf8')

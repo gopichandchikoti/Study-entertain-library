@@ -9,3 +9,6 @@ overrides:
   'epubjs>@xmldom/xmldom': '0.8.15'
   # GHSA-27r3-jxmh-p828: body-parser below 2.4.0 can be exhausted by trailing bytes after a compressed body.
   'body-parser': '>=2.4.0'
+  # Build tools that still ask for versions with known advisories; both are drop-in patch releases.
+  'source-map-js': '^1.2.2'
+  'terser@^5': '^5.51.4'

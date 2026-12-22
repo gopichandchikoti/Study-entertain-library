@@ -26,5 +26,5 @@ button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Lets keyboard users jump past the header. Visible only while focused. */
-.skip-link { position: absolute; top: 8px; left: 8px; z-index: 100; padding: 10px 14px; border-radius: 9px; color: var(--paper-raised); background: var(--teal); font-size: 13px; font-weight: 700; transform: translateY(-200%); }
+.skip-link { position: fixed; top: 8px; left: 8px; z-index: 100; padding: 10px 14px; border-radius: 9px; color: var(--paper-raised); background: var(--teal); font-size: 13px; font-weight: 700; transform: translateY(-200%); }
 .skip-link:focus { transform: none; }

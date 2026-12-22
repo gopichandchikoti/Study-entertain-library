@@ -12,27 +12,31 @@ import {
 import { formatSize } from '../../utils/format'
 import type { MarkdownDocument, MarkdownLimits, MarkdownSummary, Theme } from '../../@types'
 import { SplitEditor } from './SplitEditor'
-import { nextUntitledName } from './untitled'
+import { nextCopyName, nextUntitledName } from './untitled'
+import { heldDraft, holdDraft, releaseDraft, type SavedVersion, type UnsavedDraft } from './unsavedDraft'
 
 type Notice = { kind: 'ok' | 'error'; text: string }
+
+const DEFAULT_NAME_LENGTH = 100
 
 const byNewest = (a: MarkdownSummary, b: MarkdownSummary): number =>
   b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name)
 
 type MarkdownWorkspaceProps = {
+  userId: string
   theme: Theme
   onToggleTheme: () => void
   /** Called when the server says the session is gone, so the app can return to sign-in. */
   onUnauthorized: () => void
 }
 
-export function MarkdownWorkspace({ theme, onToggleTheme, onUnauthorized }: MarkdownWorkspaceProps) {
+export function MarkdownWorkspace({ userId, theme, onToggleTheme, onUnauthorized }: MarkdownWorkspaceProps) {
   const [documents, setDocuments] = useState<MarkdownSummary[]>([])
   const [limits, setLimits] = useState<MarkdownLimits | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [content, setContent] = useState('')
-  const [saved, setSaved] = useState({ name: '', content: '' })
+  const [saved, setSaved] = useState<SavedVersion>({ name: '', content: '', updatedAt: null })
   const [phase, setPhase] = useState<'loading' | 'ready' | 'opening' | 'saving'>('loading')
   const [notice, setNotice] = useState<Notice | null>(null)
   const [filesOpen, setFilesOpen] = useState(true)
@@ -48,6 +52,19 @@ export function MarkdownWorkspace({ theme, onToggleTheme, onUnauthorized }: Mark
     unauthorized.current = onUnauthorized
   })
 
+  // Leaving with unsaved text (another area, or a session that ran out) keeps it for this account's next visit. The workspace is
+  // still loading when `phase` says so; then there is nothing of the user's on screen yet.
+  const unsaved = useRef<UnsavedDraft | null>(null)
+  useEffect(() => {
+    unsaved.current = dirty && phase !== 'loading' ? { userId, activeId, name, content, saved } : null
+  })
+  useEffect(
+    () => () => {
+      if (unsaved.current) holdDraft(unsaved.current)
+    },
+    [],
+  )
+
   const fail = useCallback((error: unknown, fallback: string): void => {
     if (error instanceof ApiError && error.status === 401) {
       unauthorized.current()
@@ -60,7 +77,7 @@ export function MarkdownWorkspace({ theme, onToggleTheme, onUnauthorized }: Mark
     setActiveId(document.id)
     setName(document.name)
     setContent(document.content)
-    setSaved({ name: document.name, content: document.content })
+    setSaved({ name: document.name, content: document.content, updatedAt: document.updatedAt })
   }, [])
 
   const startNewDocument = useCallback((existing: MarkdownSummary[]): void => {
@@ -68,8 +85,24 @@ export function MarkdownWorkspace({ theme, onToggleTheme, onUnauthorized }: Mark
     setActiveId(null)
     setName(untitled)
     setContent('')
-    setSaved({ name: untitled, content: '' })
+    setSaved({ name: untitled, content: '', updatedAt: null })
   }, [])
+
+  /** Puts back what this account left unsaved. A file that has been deleted since then becomes a new one. */
+  const takeBackDraft = useCallback(
+    (known: MarkdownSummary[] | null): boolean => {
+      const draft = heldDraft(userId)
+      if (!draft) return false
+      releaseDraft(userId)
+      const stillThere = draft.activeId !== null && (known === null || known.some((item) => item.id === draft.activeId))
+      setActiveId(stillThere ? draft.activeId : null)
+      setName(draft.name)
+      setContent(draft.content)
+      setSaved(stillThere || draft.activeId === null ? draft.saved : { name: '', content: '', updatedAt: null })
+      return true
+    },
+    [userId],
+  )
 
   useEffect(() => {
     const controller = new AbortController()
@@ -77,22 +110,24 @@ export function MarkdownWorkspace({ theme, onToggleTheme, onUnauthorized }: Mark
       try {
         const list = await fetchMarkdownList(controller.signal)
         const [latest] = [...list.documents].sort(byNewest)
-        const opened = latest ? await fetchMarkdownDocument(latest.id, controller.signal) : null
+        const opened = latest && !heldDraft(userId) ? await fetchMarkdownDocument(latest.id, controller.signal) : null
         if (controller.signal.aborted) return
         setDocuments(list.documents)
         setLimits(list.limits)
-        if (opened) showDocument(opened.document)
+        if (takeBackDraft(list.documents)) setNotice({ kind: 'ok', text: copy.markdownWorkspace.unsavedTextIsBack })
+        else if (opened) showDocument(opened.document)
         else startNewDocument(list.documents)
       } catch (error) {
         if (controller.signal.aborted) return
-        startNewDocument([])
+        if (error instanceof ApiError && error.status === 401) return unauthorized.current()
+        if (!takeBackDraft(null)) startNewDocument([])
         fail(error, copy.markdownWorkspace.yourFilesCouldNotBeLoaded)
       } finally {
         if (!controller.signal.aborted) setPhase('ready')
       }
     })()
     return () => controller.abort()
-  }, [fail, showDocument, startNewDocument])
+  }, [userId, fail, showDocument, startNewDocument, takeBackDraft])
 
   useEffect(() => {
     if (notice?.kind !== 'ok') return
@@ -138,6 +173,34 @@ export function MarkdownWorkspace({ theme, onToggleTheme, onUnauthorized }: Mark
     startNewDocument(documents)
   }
 
+  /** The server refused the save because the file is not what was opened here. The text stays, ready to be saved as a new file. */
+  const keepAsNewFile = async (reason: 'changed' | 'deleted', sentName: string): Promise<void> => {
+    const listed = await fetchMarkdownList().then(
+      (list) => list.documents,
+      () => documents,
+    )
+    const others = reason === 'deleted' ? listed.filter((item) => item.id !== activeId) : listed
+    const free =
+      reason === 'changed'
+        ? nextCopyName(
+            sentName,
+            others.map((item) => item.name),
+            limits?.maxNameLength ?? DEFAULT_NAME_LENGTH,
+          )
+        : sentName
+    setDocuments(others)
+    setActiveId(null)
+    setSaved({ name: '', content: '', updatedAt: null })
+    setName(free)
+    setNotice({
+      kind: 'error',
+      text:
+        reason === 'changed'
+          ? formatContent(copy.markdownWorkspace.changedSomewhereElse, { value0: free })
+          : copy.markdownWorkspace.deletedSomewhereElse,
+    })
+  }
+
   const save = async (): Promise<void> => {
     if (phase !== 'ready') return
     const sentName = name.trim()
@@ -159,10 +222,14 @@ export function MarkdownWorkspace({ theme, onToggleTheme, onUnauthorized }: Mark
     setNotice(null)
     try {
       const { document } = activeId
-        ? await updateMarkdownDocument(activeId, { name: sentName, content: sentContent })
+        ? await updateMarkdownDocument(activeId, {
+            name: sentName,
+            content: sentContent,
+            baseUpdatedAt: saved.updatedAt ?? undefined,
+          })
         : await createMarkdownDocument(sentName, sentContent)
       setActiveId(document.id)
-      setSaved({ name: document.name, content: sentContent })
+      setSaved({ name: document.name, content: sentContent, updatedAt: document.updatedAt })
       // Keep anything typed while the request was in flight; only adopt the server's spelling of an unchanged name.
       setName((current) => (current.trim() === sentName ? document.name : current))
       const summary: MarkdownSummary = {
@@ -175,7 +242,9 @@ export function MarkdownWorkspace({ theme, onToggleTheme, onUnauthorized }: Mark
       setDocuments((current) => [summary, ...current.filter((item) => item.id !== document.id)].sort(byNewest))
       setNotice({ kind: 'ok', text: copy.markdownWorkspace.saved })
     } catch (error) {
-      fail(error, copy.markdownWorkspace.theFileCouldNotBeSaved)
+      if (activeId && error instanceof ApiError && error.code === 'MARKDOWN_CHANGED') await keepAsNewFile('changed', sentName)
+      else if (activeId && error instanceof ApiError && error.status === 404) await keepAsNewFile('deleted', sentName)
+      else fail(error, copy.markdownWorkspace.theFileCouldNotBeSaved)
     } finally {
       setPhase('ready')
     }
@@ -234,7 +303,7 @@ export function MarkdownWorkspace({ theme, onToggleTheme, onUnauthorized }: Mark
           onKeyDown={(event) => {
             if (event.key === 'Enter') void save()
           }}
-          maxLength={limits?.maxNameLength ?? 100}
+          maxLength={limits?.maxNameLength ?? DEFAULT_NAME_LENGTH}
           placeholder={copy.markdownWorkspace.fileName}
           aria-invalid={notice?.kind === 'error' || undefined}
         />

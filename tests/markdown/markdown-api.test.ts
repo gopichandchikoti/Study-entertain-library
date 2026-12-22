@@ -152,6 +152,23 @@ test('files can be read back, renamed, edited and deleted; names are unique per 
   }
 })
 
+test('saving over a version that changed somewhere else is refused, and the newer text stays', async () => {
+  const f = await fixture()
+  try {
+    const user = await f.signedIn('asha')
+    const opened = (await user.request('/markdown', 'POST', { name: 'Plan', content: 'v1' })).body.document
+    const save = (content: string) => user.request(`/markdown/${opened.id}`, 'PUT', { content, baseUpdatedAt: opened.updatedAt })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal((await save('from the phone')).status, 200)
+    const laptop = await save('from the laptop')
+    assert.equal(laptop.status, 409)
+    assert.equal(laptop.body.code, 'MARKDOWN_CHANGED')
+    assert.equal((await user.request(`/markdown/${opened.id}`)).body.document.content, 'from the phone')
+  } finally {
+    await f.close()
+  }
+})
+
 test("one account cannot see, change or delete another account's files", async () => {
   const f = await fixture()
   try {

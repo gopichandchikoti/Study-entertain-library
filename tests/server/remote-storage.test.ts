@@ -20,7 +20,9 @@ const serveStored = async (stored: Response, mimeType: string) => {
     const listening = app.listen(0, '127.0.0.1', () => resolve(listening))
   })
   try {
-    const reply = await realFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/file`)
+    const reply = await realFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/file`, {
+      signal: AbortSignal.timeout(3000),
+    })
     return { status: reply.status, headers: reply.headers, text: await reply.text() }
   } finally {
     globalThis.fetch = realFetch
@@ -53,4 +55,32 @@ test('a stored cache policy never makes a private library file publicly cacheabl
 test('a missing object is a plain not-found', async () => {
   const reply = await serveStored(new Response('missing', { status: 404 }), 'text/plain')
   assert.equal(reply.status, 404)
+})
+
+test('storage dropping the connection half way ends that download and leaves the server running', async () => {
+  const crashes: unknown[] = []
+  const onCrash = (error: unknown): void => {
+    crashes.push(error)
+  }
+  process.prependListener('uncaughtException', onCrash)
+  const broken = new Response(
+    new ReadableStream({
+      start: (controller) => controller.enqueue(new TextEncoder().encode('first half')),
+      pull: (controller) => controller.error(new Error('storage connection reset')),
+    }),
+    { status: 200, headers: { 'content-length': '5000' } },
+  )
+  try {
+    await assert.rejects(
+      serveStored(broken, 'text/plain'),
+      (error: Error) => error.name !== 'TimeoutError',
+      'the download fails at once: the reader is not left waiting and is not given a short file',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.deepEqual(crashes, [], 'the failure must not reach the process')
+    const next = await serveStored(new Response('fine', { status: 200 }), 'text/plain')
+    assert.equal(next.text, 'fine')
+  } finally {
+    process.removeListener('uncaughtException', onCrash)
+  }
 })

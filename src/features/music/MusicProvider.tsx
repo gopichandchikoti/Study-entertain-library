@@ -43,6 +43,8 @@ const REPORT_AFTER_SECONDS = 30
 const MAX_FAILURES_IN_A_ROW = 3
 
 type Session = {
+  /** Whose queue this is. Volume and the other switches belong to the browser; the songs belong to the account. */
+  account: string
   ids: string[]
   index: number
   position: number
@@ -89,7 +91,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const [canSave, setCanSave] = useState(true)
 
   const [queue, setQueueState] = useState<Queue>(emptyQueue)
-  const [context, setContext] = useState<PlayContext | null>(saved.context ?? null)
+  const [context, setContext] = useState<PlayContext | null>(null)
   const [playing, setPlaying] = useState(false)
   const [buffering, setBuffering] = useState(false)
   const [volume, setVolumeState] = useState(typeof saved.volume === 'number' ? saved.volume : 0.9)
@@ -122,13 +124,19 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const canSaveRef = useRef(true)
   const radioRef = useRef<RadioSeed | null>(null)
   const engineRef = useRef<MusicEngine | null>(null)
+  /** Songs that failed since one last really played, and the queue entry whose failure has been dealt with. */
   const failures = useRef(0)
+  const failedItem = useRef<string | null>(null)
   const listened = useRef({ trackId: '', seconds: 0, last: 0, reported: false })
   const restored = useRef(false)
   const started = useRef(false)
   const toastTimer = useRef<number | null>(null)
   const advanceRef = useRef<(manual: boolean) => void>(() => undefined)
   const accountRef = useRef<string | null>(null)
+  /** What this account was listening to last time, until it has been put back. */
+  const resume = useRef<Partial<Session>>({})
+  /** Goes up when someone signs out or in, so a reply meant for the previous account is recognised and dropped. */
+  const generation = useRef(0)
 
   useEffect(() => {
     indexRef.current = index
@@ -154,36 +162,57 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   // --- loading the song that is current ---------------------------------------------------------------------------------------------------
 
+  /**
+   * One place for every way a song can fail: the server refuses it, the browser cannot play it, or the drive it is on went away. The
+   * browser often reports the same failure twice, so each queue entry counts once. After a few in a row it stops instead of trying forever.
+   */
+  const songFailed = useCallback(
+    (uid: string): void => {
+      if (currentItem(queueRef.current)?.uid !== uid || failedItem.current === uid) return
+      failedItem.current = uid
+      failures.current += 1
+      if (failures.current >= MAX_FAILURES_IN_A_ROW) {
+        failures.current = 0
+        engineRef.current?.pause()
+        toast('Those songs could not be played right now.')
+        return
+      }
+      toast('That song could not be played. Skipping it.')
+      window.setTimeout(() => {
+        if (currentItem(queueRef.current)?.uid === uid && failedItem.current === uid) advanceRef.current(true)
+      }, 700)
+    },
+    [toast],
+  )
+
   const loadCurrent = useCallback(
     async (autoplayNow = true, startAt = 0): Promise<void> => {
       const engine = engineRef.current
       const item = currentItem(queueRef.current)
       if (!engine || !item) return
       listened.current = { trackId: item.trackId, seconds: 0, last: startAt, reported: false }
-      try {
-        await engine.load(item.trackId, startAt, autoplayNow)
-        failures.current = 0
-      } catch {
-        failures.current += 1
-        if (failures.current >= MAX_FAILURES_IN_A_ROW) {
-          toast('Those songs could not be played right now.')
-          failures.current = 0
-          return
-        }
-        toast('That song could not be played. Skipping it.')
-        window.setTimeout(() => {
-          if (currentItem(queueRef.current)?.trackId === item.trackId) advanceRef.current(true)
-        }, 700)
-      }
+      failedItem.current = null
+      await engine.load(item.trackId, startAt, autoplayNow).catch(() => songFailed(item.uid))
     },
-    [toast],
+    [songFailed],
   )
+
+  /** Plays the song that is loaded, or loads it first when there is none yet or its last attempt failed. */
+  const resumePlayback = useCallback((): void => {
+    const engine = engineRef.current
+    const item = currentItem(queueRef.current)
+    if (!engine || !item) return
+    if (engine.trackId && failedItem.current !== item.uid) void engine.play().catch(() => songFailed(item.uid))
+    else void loadCurrent()
+  }, [loadCurrent, songFailed])
 
   // --- the library -------------------------------------------------------------------------------------------------------------------
 
   const refresh = useCallback(async (): Promise<void> => {
+    const askedFor = generation.current
     try {
       const response = await fetchMusicLibrary()
+      if (askedFor !== generation.current) return
       setTracks(response.tracks)
       setFilms(response.films)
       setPending(response.pending)
@@ -194,18 +223,21 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       // The first time the library arrives, put the previous session back (paused, at the place it was left).
       if (!restored.current) {
         restored.current = true
+        const last = resume.current
         const known = new Set(response.tracks.map((track) => track.id))
-        const ids = (saved.ids ?? []).filter((id) => known.has(id)).slice(0, 500)
+        const ids = (last.ids ?? []).filter((id) => known.has(id)).slice(0, 500)
         if (ids.length > 0) {
-          commitQueue(makeQueue(ids, typeof saved.index === 'number' ? Math.min(Math.max(saved.index, 0), ids.length - 1) : 0))
-          void loadCurrent(false, typeof saved.position === 'number' ? saved.position : 0)
+          commitQueue(makeQueue(ids, typeof last.index === 'number' ? Math.min(Math.max(last.index, 0), ids.length - 1) : 0))
+          setContext(last.context ?? null)
+          void loadCurrent(false, typeof last.position === 'number' ? last.position : 0)
         }
       }
     } catch (reason) {
+      if (askedFor !== generation.current) return
       setError(errorText(reason, 'Music could not be loaded.'))
       setStatus((current) => (current === 'ready' ? current : 'error'))
     }
-  }, [saved, commitQueue, loadCurrent])
+  }, [commitQueue, loadCurrent])
 
   const ensureLibrary = useCallback((): void => {
     if (started.current) return
@@ -215,8 +247,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }, [refresh])
 
   useEffect(() => {
-    if (account !== null && saved.ids?.length) ensureLibrary()
-  }, [account, saved.ids, ensureLibrary])
+    if (account !== null && resume.current.ids?.length) ensureLibrary()
+  }, [account, ensureLibrary])
 
   // Songs being read for the first time appear as their tags are read.
   useEffect(() => {
@@ -239,7 +271,10 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     }
     const delta = position - entry.last
     entry.last = position
-    if (delta > 0 && delta < 2.5) entry.seconds += delta
+    if (delta > 0 && delta < 2.5) {
+      entry.seconds += delta
+      failures.current = 0
+    }
     const threshold = Math.min(REPORT_AFTER_SECONDS, duration > 0 ? duration * 0.5 : REPORT_AFTER_SECONDS)
     if (entry.reported || entry.seconds < threshold) return
     entry.reported = true
@@ -309,15 +344,15 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         return
       }
       if (target === queueRef.current.index) {
-        engine?.seek(0)
-        void engine?.play()
+        if (currentItem(queueRef.current)?.uid !== failedItem.current) engine?.seek(0)
+        resumePlayback()
         return
       }
       goTo(target)
       // A radio never runs dry: it adds more a few songs before the end.
       if (radioRef.current && queueRef.current.items.length - queueRef.current.index <= 4) extendQueue(10)
     },
-    [extendQueue, goTo],
+    [extendQueue, goTo, resumePlayback],
   )
 
   useEffect(() => {
@@ -355,9 +390,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   // --- the audio engine --------------------------------------------------------------------------------------------------------------------
 
-  const live = useRef({ onEnded, onAdvanced, noteListening, toast })
+  const live = useRef({ onEnded, onAdvanced, noteListening, songFailed })
   useEffect(() => {
-    live.current = { onEnded, onAdvanced, noteListening, toast }
+    live.current = { onEnded, onAdvanced, noteListening, songFailed }
   })
 
   useEffect(() => {
@@ -372,8 +407,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         ended: () => live.current.onEnded(),
         advanced: (trackId) => live.current.onAdvanced(trackId),
         error: () => {
-          live.current.toast('That song could not be played.')
-          live.current.onEnded()
+          // While the next song is still being fetched, the element can report an error about the previous one.
+          const item = currentItem(queueRef.current)
+          if (item && item.trackId === engineRef.current?.trackId) live.current.songFailed(item.uid)
         },
       },
       () => {
@@ -440,12 +476,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       engine.pause()
       return
     }
-    if (engine.trackId) {
-      void engine.play()
-      return
-    }
-    void loadCurrent()
-  }, [loadCurrent])
+    resumePlayback()
+  }, [resumePlayback])
 
   const pause = useCallback((): void => {
     engineRef.current?.pause()
@@ -718,14 +750,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     if (!('mediaSession' in navigator)) return
     const session = navigator.mediaSession
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
-      [
-        'play',
-        () => {
-          const engine = engineRef.current
-          if (engine?.trackId) void engine.play()
-          else void loadCurrent()
-        },
-      ],
+      ['play', resumePlayback],
       ['pause', () => engineRef.current?.pause()],
       ['previoustrack', previous],
       ['nexttrack', next],
@@ -755,7 +780,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         }
       }
     }
-  }, [loadCurrent, next, previous, seek])
+  }, [next, previous, resumePlayback, seek])
 
   useEffect(() => {
     if (!('mediaSession' in navigator)) return
@@ -801,8 +826,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const store = (): void => {
-      if (queueRef.current.items.length === 0) return
+      if (accountRef.current === null || queueRef.current.items.length === 0) return
       writeSession({
+        account: accountRef.current,
         ids: queueRef.current.items.map((item) => item.trackId).slice(0, 500),
         index: Math.min(queueRef.current.index, 499),
         position: clock.get().position,
@@ -830,7 +856,11 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       const previous = accountRef.current
       if (previous === next) return
       accountRef.current = next
+      const last = readSession()
+      resume.current = next !== null && last.account === next ? last : {}
+      restored.current = false
       if (previous !== null) {
+        generation.current += 1
         engineRef.current?.stop()
         commitQueue(emptyQueue)
         clock.set(0, 0)
@@ -843,7 +873,6 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         setExpanded(false)
         setSheet(null)
         started.current = false
-        restored.current = true
       }
       setAccountState(next)
     },
